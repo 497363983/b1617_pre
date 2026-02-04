@@ -13,6 +13,7 @@ vi.mock('react-chessboard', () => ({
       <div
         data-testid="chessboard"
         data-position={options.position ?? ''}
+        data-highlighted-squares={Object.keys(options.customSquareStyles ?? {}).sort().join(',')}
         onClick={() => {
           if (options.onPieceDrop && moveToSimulate) {
             options.onPieceDrop(moveToSimulate);
@@ -86,7 +87,7 @@ describe('App', () => {
     fireEvent.click(chessboard);
 
     const moveHistoryElement = screen.getByTestId('movehistory');
-    expect(moveHistoryElement).toHaveTextContent('1. e4');
+    expect(moveHistoryElement).toHaveTextContent('1. e4 ..');
   });
 
   test('persists theme across reloads', async () => {
@@ -143,6 +144,72 @@ describe('App', () => {
 
     const moveHistoryElement = screen.getByTestId('movehistory');
     expect(moveHistoryElement).toHaveTextContent('1. e4 d5');
+  });
+
+  it('disables history buttons when they cannot be used', () => {
+    render(<App />);
+
+    expect(screen.getByTestId('history-begin')).toBeDisabled();
+    expect(screen.getByTestId('history-back')).toBeDisabled();
+    expect(screen.getByTestId('history-forward')).toBeDisabled();
+    expect(screen.getByTestId('history-end')).toBeDisabled();
+  });
+
+  it('prevents making moves when not viewing the final position', () => {
+    render(<App />);
+
+    const chessboard = screen.getByTestId('chessboard');
+
+    moveToSimulate = {
+      sourceSquare: 'e2',
+      targetSquare: 'e4',
+      piece: { pieceType: 'pawn', isSparePiece: false },
+    };
+    fireEvent.click(chessboard);
+
+    const afterE4 = chessboard.getAttribute('data-position');
+
+    fireEvent.click(screen.getByTestId('history-begin'));
+    const afterBegin = chessboard.getAttribute('data-position');
+    expect(afterBegin).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+
+    moveToSimulate = {
+      sourceSquare: 'd7',
+      targetSquare: 'd5',
+      piece: { pieceType: 'pawn', isSparePiece: false },
+    };
+    fireEvent.click(chessboard);
+    expect(chessboard.getAttribute('data-position')).toBe(afterBegin);
+
+    fireEvent.click(screen.getByTestId('history-end'));
+    expect(chessboard.getAttribute('data-position')).toBe(afterE4);
+
+    moveToSimulate = {
+      sourceSquare: 'd7',
+      targetSquare: 'd5',
+      piece: { pieceType: 'pawn', isSparePiece: false },
+    };
+    fireEvent.click(chessboard);
+    expect(chessboard.getAttribute('data-position')).toBe(
+      'rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2'
+    );
+  });
+
+  it('highlights the last move on both the board and move history', () => {
+    render(<App />);
+
+    const chessboard = screen.getByTestId('chessboard');
+    moveToSimulate = {
+      sourceSquare: 'e2',
+      targetSquare: 'e4',
+      piece: { pieceType: 'pawn', isSparePiece: false },
+    };
+    fireEvent.click(chessboard);
+
+    expect(chessboard).toHaveAttribute('data-highlighted-squares', 'e2,e4');
+
+    const moveSpan = screen.getByTestId('move-0');
+    expect(moveSpan.getAttribute('style') ?? '').toContain('box-shadow: inset 0 0 0 2px');
   });
 
   it('toggles background color when button is clicked', () => {

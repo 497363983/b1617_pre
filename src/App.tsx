@@ -1,14 +1,21 @@
 
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Chessboard, PieceDropHandlerArgs, SquareHandlerArgs} from 'react-chessboard';
-import { Chess, Square } from 'chess.js';
+import { Chess, Square, Move } from 'chess.js';
+
+type RecordedMove = {
+  san: string;
+  from: Square;
+  to: Square;
+  promotion?: 'q' | 'r' | 'b' | 'n';
+};
 
 const App = () => {
   const chessGameRef = useRef(new Chess());
-  const chessGame = chessGameRef.current;
-  const [chessPosition, setChessPosition] = useState(chessGame.fen());
-  const [moveHistory, setMoveHistory] = useState<string[]>([]);
+  const [baseFen, setBaseFen] = useState(() => chessGameRef.current.fen());
+  const [recordedMoves, setRecordedMoves] = useState<RecordedMove[]>([]);
+  const [viewPly, setViewPly] = useState(0);
   const [lastClickedSquare, setLastClickedSquare] = useState<string | null>(null);
   const [fenInput, setFenInput] = useState('');
 
@@ -56,6 +63,47 @@ const App = () => {
     localStorage.setItem('darkThemeColors', JSON.stringify(darkThemeColors));
   }, [lightThemeColors, darkThemeColors]);
 
+  const viewGame = useMemo(() => {
+    const game = new Chess();
+    game.load(baseFen);
+    for (const move of recordedMoves.slice(0, viewPly)) {
+      game.move({
+        from: move.from,
+        to: move.to,
+        promotion: (move.promotion ?? 'q') as any,
+      });
+    }
+    return game;
+  }, [baseFen, recordedMoves, viewPly]);
+
+  const chessPosition = viewGame.fen();
+  const isAtFinalPosition = viewPly === recordedMoves.length;
+  const lastMove = viewPly > 0 ? recordedMoves[viewPly - 1] : null;
+  const lastMovePlyIndex = viewPly - 1;
+  const highlightColor = theme === 'dark' ? '#fbbf24' : '#f59e0b';
+
+  const customSquareStyles = useMemo(() => {
+    if (!lastMove) {
+      return {};
+    }
+    return {
+      [lastMove.from]: {
+        boxShadow: `inset 0 0 0 3px ${highlightColor}`,
+        backgroundColor: theme === 'dark' ? 'rgba(251, 191, 36, 0.18)' : 'rgba(245, 158, 11, 0.2)',
+      },
+      [lastMove.to]: {
+        boxShadow: `inset 0 0 0 3px ${highlightColor}`,
+        backgroundColor: theme === 'dark' ? 'rgba(251, 191, 36, 0.18)' : 'rgba(245, 158, 11, 0.2)',
+      },
+    } as Record<string, React.CSSProperties>;
+  }, [highlightColor, lastMove, theme]);
+
+  const updateViewPly = (nextViewPly: number) => {
+    setViewPly(nextViewPly);
+    setArrows([]);
+    setLastClickedSquare(null);
+  };
+
   const onSquareRightClick = ({ square, piece }: SquareHandlerArgs) => {
     if (square === lastClickedSquare && arrows.length > 0) {
       // Clear arrows on second click of same square
@@ -64,7 +112,7 @@ const App = () => {
     } else {
       const newArrows: { startSquare: string; endSquare: string; color: string }[] = [];
 
-      const whiteAttackers = chessGame.attackers(square as Square, 'w');
+      const whiteAttackers = viewGame.attackers(square as Square, 'w');
       whiteAttackers.forEach((attackerSquare) => {
         newArrows.push({
           startSquare: attackerSquare,
@@ -73,7 +121,7 @@ const App = () => {
         });
       });
       
-      const blackAttackers = chessGame.attackers(square as Square, 'b');
+      const blackAttackers = viewGame.attackers(square as Square, 'b');
       blackAttackers.forEach((attackerSquare) => {
         newArrows.push({
           startSquare: attackerSquare,
@@ -129,15 +177,38 @@ const App = () => {
     if (!targetSquare) {
       return false;
     }
-    let move;
+    if (!isAtFinalPosition) {
+      return false;
+    }
+    let move: Move | null;
     try {
+      const chessGame = chessGameRef.current;
       move = chessGame.move({
         from: sourceSquare, 
         to: targetSquare,
         promotion: 'q'
       });
-      setChessPosition(chessGame.fen());
-      setMoveHistory(chessGame.history());
+      if (!move) {
+        return false;
+      }
+      const committedMove = move;
+      const promotion =
+        committedMove.promotion === 'q' ||
+        committedMove.promotion === 'r' ||
+        committedMove.promotion === 'b' ||
+        committedMove.promotion === 'n'
+          ? committedMove.promotion
+          : undefined;
+      setRecordedMoves((prev) => [
+        ...prev,
+        {
+          san: committedMove.san,
+          from: committedMove.from as Square,
+          to: committedMove.to as Square,
+          promotion,
+        },
+      ]);
+      setViewPly((prev) => prev + 1);
       // Clear arrows and reset last clicked after move
       setArrows([]);
       setLastClickedSquare(null);
@@ -154,6 +225,7 @@ const App = () => {
       arrows,
       id: 'chessboard-options',
       position: chessPosition,
+      customSquareStyles,
       arrowOptions: {
         color: 'yellow',
         secondaryColor: 'red',
@@ -319,9 +391,12 @@ const App = () => {
             data-testid="applyFen"
             onClick={() => {
               try {
-                chessGame.load(fenInput);
-                setChessPosition(chessGame.fen());
-                setMoveHistory(chessGame.history());
+                const newGame = new Chess();
+                newGame.load(fenInput);
+                chessGameRef.current = newGame;
+                setBaseFen(newGame.fen());
+                setRecordedMoves([]);
+                setViewPly(0);
                 setArrows([]);
                 setLastClickedSquare(null);
               } catch (e) {
@@ -469,35 +544,191 @@ const App = () => {
           }}>
             Move History
           </div>
-          {moveHistory.length === 0 ? (
-            <div style={{ 
-              color: theme === 'dark' ? '#666' : '#999', 
-              fontStyle: 'italic',
-              fontSize: '13px'
-            }}>
-              No moves yet
-            </div>
-          ) : (
-            <div>
-              {Array.from({ length: Math.ceil(moveHistory.length / 2) }).map((_, i) => (
-                <div key={i} style={{ 
-                  marginBottom: '4px',
-                  padding: '2px 0',
-                  lineHeight: '1.4'
-                }}>
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+            {(() => {
+              const disabledStyle = {
+                backgroundColor: theme === 'dark' ? '#2a2a2a' : '#e5e7eb',
+                color: theme === 'dark' ? '#777777' : '#9ca3af',
+                cursor: 'not-allowed',
+                border: `1px solid ${theme === 'dark' ? '#333' : '#d1d5db'}`,
+              };
+              const enabledStyle = {
+                backgroundColor: theme === 'dark' ? '#333333' : '#f3f4f6',
+                color: theme === 'dark' ? '#ffffff' : '#111827',
+                cursor: 'pointer',
+                border: `1px solid ${theme === 'dark' ? '#444' : '#d1d5db'}`,
+              };
+              const baseButtonStyle = {
+                borderRadius: '8px',
+                padding: '8px 10px',
+                fontSize: '12px',
+                fontFamily: 'monospace',
+                transition: 'all 0.15s ease',
+              } as const;
+
+              const beginDisabled = viewPly === 0;
+              const backDisabled = viewPly === 0;
+              const forwardDisabled = viewPly === recordedMoves.length;
+              const endDisabled = viewPly === recordedMoves.length;
+
+              return (
+                <>
+                  <button
+                    data-testid="history-begin"
+                    disabled={beginDisabled}
+                    onClick={() => {
+                      if (!beginDisabled) {
+                        updateViewPly(0);
+                      }
+                    }}
+                    style={{
+                      ...baseButtonStyle,
+                      ...(beginDisabled ? disabledStyle : enabledStyle),
+                    }}
+                    title="Go to beginning"
+                  >
+                    |&lt;
+                  </button>
+                  <button
+                    data-testid="history-back"
+                    disabled={backDisabled}
+                    onClick={() => {
+                      if (!backDisabled) {
+                        updateViewPly(Math.max(0, viewPly - 1));
+                      }
+                    }}
+                    style={{
+                      ...baseButtonStyle,
+                      ...(backDisabled ? disabledStyle : enabledStyle),
+                    }}
+                    title="Step backward"
+                  >
+                    &lt;
+                  </button>
+                  <button
+                    data-testid="history-forward"
+                    disabled={forwardDisabled}
+                    onClick={() => {
+                      if (!forwardDisabled) {
+                        updateViewPly(Math.min(recordedMoves.length, viewPly + 1));
+                      }
+                    }}
+                    style={{
+                      ...baseButtonStyle,
+                      ...(forwardDisabled ? disabledStyle : enabledStyle),
+                    }}
+                    title="Step forward"
+                  >
+                    &gt;
+                  </button>
+                  <button
+                    data-testid="history-end"
+                    disabled={endDisabled}
+                    onClick={() => {
+                      if (!endDisabled) {
+                        updateViewPly(recordedMoves.length);
+                      }
+                    }}
+                    style={{
+                      ...baseButtonStyle,
+                      ...(endDisabled ? disabledStyle : enabledStyle),
+                    }}
+                    title="Go to end"
+                  >
+                    &gt;|
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+          <div>
+            {(() => {
+              const rows: Array<{
+                moveNumber: number;
+                white?: { san: string; ply: number };
+                black?: { san: string; ply: number };
+                showEllipsis?: boolean;
+              }> = [];
+
+              const sans = recordedMoves.slice(0, viewPly).map((m) => m.san);
+              const fullRows = Math.floor(viewPly / 2);
+
+              for (let i = 0; i < fullRows; i++) {
+                rows.push({
+                  moveNumber: i + 1,
+                  white: { san: sans[i * 2] ?? '', ply: i * 2 },
+                  black: { san: sans[i * 2 + 1] ?? '', ply: i * 2 + 1 },
+                });
+              }
+
+              if (viewPly % 2 === 1) {
+                rows.push({
+                  moveNumber: fullRows + 1,
+                  white: { san: sans[viewPly - 1] ?? '', ply: viewPly - 1 },
+                  showEllipsis: true,
+                });
+              } else {
+                rows.push({
+                  moveNumber: fullRows + 1,
+                });
+              }
+
+              const moveStyleBase = {
+                padding: '2px 6px',
+                borderRadius: '6px',
+                display: 'inline-block',
+              } as const;
+              const selectedMoveStyle = {
+                boxShadow: `inset 0 0 0 2px ${highlightColor}`,
+                backgroundColor: theme === 'dark' ? 'rgba(251, 191, 36, 0.12)' : 'rgba(245, 158, 11, 0.14)',
+              };
+
+              return rows.map((row) => (
+                <div
+                  key={row.moveNumber}
+                  style={{
+                    marginBottom: '4px',
+                    padding: '2px 0',
+                    lineHeight: '1.5',
+                  }}
+                >
                   <span style={{ color: theme === 'dark' ? '#888' : '#666' }}>
-                    {i + 1}.
+                    {row.moveNumber}.
                   </span>{' '}
-                  <span style={{ color: theme === 'dark' ? '#ffffff' : '#000000' }}>
-                    {moveHistory[i * 2] ?? ''}
-                  </span>{' '}
-                  <span style={{ color: theme === 'dark' ? '#ffffff' : '#000000' }}>
-                    {moveHistory[i * 2 + 1] ?? ''}
-                  </span>
+                  {row.white ? (
+                    <span
+                      data-testid={`move-${row.white.ply}`}
+                      style={{
+                        ...moveStyleBase,
+                        color: theme === 'dark' ? '#ffffff' : '#000000',
+                        ...(row.white.ply === lastMovePlyIndex ? selectedMoveStyle : {}),
+                      }}
+                    >
+                      {row.white.san}
+                    </span>
+                  ) : null}
+                  {row.showEllipsis ? (
+                    <span style={{ color: theme === 'dark' ? '#888' : '#666' }}> ..</span>
+                  ) : null}
+                  {row.black ? (
+                    <>
+                      {' '}
+                      <span
+                        data-testid={`move-${row.black.ply}`}
+                        style={{
+                          ...moveStyleBase,
+                          color: theme === 'dark' ? '#ffffff' : '#000000',
+                          ...(row.black.ply === lastMovePlyIndex ? selectedMoveStyle : {}),
+                        }}
+                      >
+                        {row.black.san}
+                      </span>
+                    </>
+                  ) : null}
                 </div>
-              ))}
-            </div>
-          )}
+              ));
+            })()}
+          </div>
         </div>
       </div>
     </div>
